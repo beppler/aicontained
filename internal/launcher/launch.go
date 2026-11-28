@@ -25,13 +25,13 @@ func Run(tool tools.Tool, args []string) (int, error) {
 	return run(tool, "", args)
 }
 
-// Shell runs the tool's image like Run, but with bash as the entrypoint, so
+// Shell runs the image like Run, but with bash as the entrypoint, so
 // args go to bash instead of the tool.
 func Shell(tool tools.Tool, args []string) (int, error) {
 	return run(tool, "bash", args)
 }
 
-// run is Run with an optional entrypoint override ("" keeps the image's).
+// run is Run with an optional entrypoint override ("" runs the tool).
 func run(tool tools.Tool, entrypoint string, args []string) (int, error) {
 	eng, err := engine.Detect()
 	if err != nil {
@@ -223,15 +223,19 @@ func assemble(tool tools.Tool, goos, hostDir, mountDst, workDir, homeDir, stateD
 		)
 	}
 
-	if entrypoint != "" {
-		out = append(out, "--entrypoint", entrypoint)
+	// One image holds every tool, so the entrypoint is always explicit.
+	var defaults []string
+	if entrypoint == "" {
+		entrypoint, defaults = tool.Name, tool.Flags
 	}
+	out = append(out, "--entrypoint", entrypoint)
 
 	if containerName != "" {
 		out = append(out, "--name", containerName)
 	}
 
-	out = append(out, tool.Image())
+	out = append(out, tools.Image)
+	out = append(out, defaults...)
 	return append(out, args...), nil
 }
 

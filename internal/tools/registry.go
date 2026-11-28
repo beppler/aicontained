@@ -1,4 +1,4 @@
-// Package tools holds the per-tool table: what image to run, which host
+// Package tools holds the per-tool table: entrypoint and default flags, which host
 // directories to mount, and which environment keys to pass through.
 package tools
 
@@ -9,7 +9,8 @@ import (
 
 // Tool describes one containerized CLI.
 type Tool struct {
-	Name       string   // command name; image is aicontained-<name>
+	Name       string   // command name, also the container entrypoint
+	Flags      []string // default args placed before the user's
 	HomeDir    string   // persistent home dir under ~/.aicontained
 	EnvKeys    []string // extra env keys passed through from the host
 	StateMount bool     // mount a per-run state dir (opencode only)
@@ -17,8 +18,9 @@ type Tool struct {
 
 var all = []Tool{
 	{Name: "claude", HomeDir: "claude-home", EnvKeys: []string{"ANTHROPIC_API_KEY"}},
-	{Name: "codex", HomeDir: "codex-home", EnvKeys: []string{"OPENAI_API_KEY"}},
-	{Name: "copilot", HomeDir: "copilot-home"},
+	{Name: "codex", HomeDir: "codex-home", EnvKeys: []string{"OPENAI_API_KEY"},
+		Flags: []string{"-c", "check_for_update_on_startup=false", "-c", `sandbox_mode="danger-full-access"`}},
+	{Name: "copilot", HomeDir: "copilot-home", Flags: []string{"--no-auto-update"}},
 	{Name: "agy", HomeDir: "antigravity-home", EnvKeys: []string{"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"}},
 	// OPENAI_API_KEY is passed even though the opencode image itself only
 	// needs a single provider key: the README already promises it and the
@@ -45,8 +47,8 @@ func Lookup(name string) (Tool, bool) {
 	return Tool{}, false
 }
 
-// Image is the container image name for the tool.
-func (t Tool) Image() string { return "aicontained-" + t.Name }
+// Image is the one container image every tool runs from.
+const Image = "aicontained"
 
 // Resolve maps user-supplied names to tools; no names means all tools.
 // Unknown names produce an error listing the available ones.

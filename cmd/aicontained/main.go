@@ -88,7 +88,7 @@ Usage:
   claude|codex|copilot|agy|opencode|pi [args...]
   aicontained <tool> [args...]
   aicontained shell <tool> [bash args...]
-  aicontained build [tool...] [--prune-images] [--no-cache]
+  aicontained build [--prune-images] [--no-cache]
   aicontained install [tool...]
   aicontained --list
 `)
