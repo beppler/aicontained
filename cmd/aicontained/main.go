@@ -87,9 +87,9 @@ func usage() {
 Usage:
   claude|codex|copilot|agy|opencode|pi [args...]
   aicontained <tool> [args...]
-  aicontained shell <tool> [bash args...]
   aicontained build [--prune-images] [--no-cache]
   aicontained install [tool...]
-  aicontained --list
+  aicontained list
+  aicontained shell <tool> [bash args...]
 `)
 }
