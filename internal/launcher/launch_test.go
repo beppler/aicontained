@@ -5,11 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/beppler/aicontained/internal/engine"
 	"github.com/beppler/aicontained/internal/tools"
 	"github.com/beppler/aicontained/internal/workdir"
 )
@@ -20,7 +20,7 @@ func TestAssemble(t *testing.T) {
 	cases := []struct {
 		name     string
 		tool     string
-		goos     string
+		eng      *engine.Engine
 		ctrName  string
 		stateDir string
 		sshAgent string
@@ -29,7 +29,7 @@ func TestAssemble(t *testing.T) {
 		want     []string
 	}{
 		{
-			name: "claude/darwin", tool: "claude", goos: "darwin", ctrName: "claude_cli_42", homeSub: "claude-home",
+			name: "claude/darwin", tool: "claude", eng: engine.AppleContainer, ctrName: "claude_cli_42", homeSub: "claude-home",
 			want: []string{
 				"run", "--rm", "-it", "--progress", "none",
 				"-v", host + ":" + work,
@@ -43,24 +43,24 @@ func TestAssemble(t *testing.T) {
 			},
 		},
 		{
-			name: "claude/linux", tool: "claude", goos: "linux", ctrName: "claude_cli_42", homeSub: "claude-home",
+			name: "claude/linux", tool: "claude", eng: engine.Podman, ctrName: "claude_cli_42", homeSub: "claude-home",
 			want: []string{
 				"run", "--rm", "-it",
+				"--security-opt", "no-new-privileges",
+				"--cap-drop=ALL",
+				"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
 				"-v", host + ":" + work,
 				"-v", home + "/claude-home:/root",
 				"-w", work,
 				"-e", "TERM", "-e", "COLORTERM",
 				"-e", "ANTHROPIC_API_KEY",
-				"--security-opt", "no-new-privileges",
-				"--cap-drop=ALL",
-				"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
 				"--entrypoint", "claude",
 				"--name", "claude_cli_42",
 				"aicontained", "--version",
 			},
 		},
 		{
-			name: "claude/windows", tool: "claude", goos: "windows", ctrName: "claude_cli_42", homeSub: "claude-home",
+			name: "claude/windows", tool: "claude", eng: engine.WSLC, ctrName: "claude_cli_42", homeSub: "claude-home",
 			want: []string{
 				"run", "--rm", "-it",
 				"-v", host + ":" + work,
@@ -77,24 +77,24 @@ func TestAssemble(t *testing.T) {
 			},
 		},
 		{
-			name: "codex/linux", tool: "codex", goos: "linux", ctrName: "codex_cli_42", homeSub: "codex-home",
+			name: "codex/linux", tool: "codex", eng: engine.Podman, ctrName: "codex_cli_42", homeSub: "codex-home",
 			want: []string{
 				"run", "--rm", "-it",
+				"--security-opt", "no-new-privileges",
+				"--cap-drop=ALL",
+				"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
 				"-v", host + ":" + work,
 				"-v", home + "/codex-home:/root",
 				"-w", work,
 				"-e", "TERM", "-e", "COLORTERM",
 				"-e", "OPENAI_API_KEY",
-				"--security-opt", "no-new-privileges",
-				"--cap-drop=ALL",
-				"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
 				"--entrypoint", "codex",
 				"--name", "codex_cli_42",
 				"aicontained", "-c", "check_for_update_on_startup=false", "-c", `sandbox_mode="danger-full-access"`, "--version",
 			},
 		},
 		{
-			name: "copilot/darwin", tool: "copilot", goos: "darwin", ctrName: "copilot_cli_42", homeSub: "copilot-home",
+			name: "copilot/darwin", tool: "copilot", eng: engine.AppleContainer, ctrName: "copilot_cli_42", homeSub: "copilot-home",
 			want: []string{
 				"run", "--rm", "-it", "--progress", "none",
 				"-v", host + ":" + work,
@@ -107,7 +107,7 @@ func TestAssemble(t *testing.T) {
 			},
 		},
 		{
-			name: "agy/windows", tool: "agy", goos: "windows", ctrName: "agy_cli_7", homeSub: "antigravity-home",
+			name: "agy/windows", tool: "agy", eng: engine.WSLC, ctrName: "agy_cli_7", homeSub: "antigravity-home",
 			want: []string{
 				"run", "--rm", "-it",
 				"-v", host + ":" + work,
@@ -125,9 +125,12 @@ func TestAssemble(t *testing.T) {
 		},
 		{
 			// opencode is the only tool with the per-run state dir mount.
-			name: "opencode/linux", tool: "opencode", goos: "linux", ctrName: "opencode_cli_42", stateDir: home + "/opencode-home/.local/state/opencode-1234", homeSub: "opencode-home",
+			name: "opencode/linux", tool: "opencode", eng: engine.Podman, ctrName: "opencode_cli_42", stateDir: home + "/opencode-home/.local/state/opencode-1234", homeSub: "opencode-home",
 			want: []string{
 				"run", "--rm", "-it",
+				"--security-opt", "no-new-privileges",
+				"--cap-drop=ALL",
+				"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
 				"-v", host + ":" + work,
 				"-v", home + "/opencode-home:/root",
 				"-v", home + "/opencode-home/.local/state/opencode-1234:/root/.local/state/opencode",
@@ -135,9 +138,6 @@ func TestAssemble(t *testing.T) {
 				"-e", "TERM", "-e", "COLORTERM",
 				"-e", "ANTHROPIC_API_KEY", "-e", "OPENAI_API_KEY",
 				"-e", "GEMINI_API_KEY", "-e", "GOOGLE_API_KEY", "-e", "GOOGLE_GENAI_USE_VERTEXAI",
-				"--security-opt", "no-new-privileges",
-				"--cap-drop=ALL",
-				"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
 				"--entrypoint", "opencode",
 				"--name", "opencode_cli_42",
 				"aicontained", "--version",
@@ -146,18 +146,18 @@ func TestAssemble(t *testing.T) {
 		{
 			// pi passes only the keys its provider docs read and, like every
 			// tool but opencode, has no per-run state dir mount.
-			name: "pi/linux", tool: "pi", goos: "linux", ctrName: "pi_cli_42", homeSub: "pi-home",
+			name: "pi/linux", tool: "pi", eng: engine.Podman, ctrName: "pi_cli_42", homeSub: "pi-home",
 			want: []string{
 				"run", "--rm", "-it",
+				"--security-opt", "no-new-privileges",
+				"--cap-drop=ALL",
+				"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
 				"-v", host + ":" + work,
 				"-v", home + "/pi-home:/root",
 				"-w", work,
 				"-e", "TERM", "-e", "COLORTERM",
 				"-e", "ANTHROPIC_API_KEY", "-e", "OPENAI_API_KEY",
 				"-e", "GEMINI_API_KEY",
-				"--security-opt", "no-new-privileges",
-				"--cap-drop=ALL",
-				"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
 				"--entrypoint", "pi",
 				"--name", "pi_cli_42",
 				"aicontained", "--version",
@@ -165,24 +165,24 @@ func TestAssemble(t *testing.T) {
 		},
 		{
 			// `aicontained shell`: same run, bash overrides the entrypoint.
-			name: "claude-shell/linux", tool: "claude", goos: "linux", ctrName: "claude_shell_42", homeSub: "claude-home", entry: "bash",
+			name: "claude-shell/linux", tool: "claude", eng: engine.Podman, ctrName: "claude_shell_42", homeSub: "claude-home", entry: "bash",
 			want: []string{
 				"run", "--rm", "-it",
+				"--security-opt", "no-new-privileges",
+				"--cap-drop=ALL",
+				"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
 				"-v", host + ":" + work,
 				"-v", home + "/claude-home:/root",
 				"-w", work,
 				"-e", "TERM", "-e", "COLORTERM",
 				"-e", "ANTHROPIC_API_KEY",
-				"--security-opt", "no-new-privileges",
-				"--cap-drop=ALL",
-				"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
 				"--entrypoint", "bash",
 				"--name", "claude_shell_42",
 				"aicontained", "--version",
 			},
 		},
 		{
-			name: "opencode-shell/darwin", tool: "opencode", goos: "darwin", ctrName: "opencode_shell_42", stateDir: home + "/opencode-home/.local/state/opencode-1234", homeSub: "opencode-home", entry: "bash",
+			name: "opencode-shell/darwin", tool: "opencode", eng: engine.AppleContainer, ctrName: "opencode_shell_42", stateDir: home + "/opencode-home/.local/state/opencode-1234", homeSub: "opencode-home", entry: "bash",
 			want: []string{
 				"run", "--rm", "-it", "--progress", "none",
 				"-v", host + ":" + work,
@@ -204,7 +204,7 @@ func TestAssemble(t *testing.T) {
 			if !ok {
 				t.Fatalf("unknown tool %q", c.tool)
 			}
-			got, err := assemble(tool, c.goos, host, work, work, home+"/"+c.homeSub, c.stateDir, c.sshAgent, c.ctrName, c.entry, []string{"--version"})
+			got, err := assemble(tool, c.eng, host, work, work, home+"/"+c.homeSub, c.stateDir, c.sshAgent, c.ctrName, c.entry, []string{"--version"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -332,19 +332,20 @@ func TestAssembleMountFallback(t *testing.T) {
 	const work = "/workspace/HASH/proj"
 
 	// Linux: --mount replaces -v.
-	got, err := assemble(tool, "linux", "/home/u/proj:v2", work, work, "/home/u/.aicontained/claude-home", "", "", "", "", []string{"--version"})
+	got, err := assemble(tool, engine.Podman, "/home/u/proj:v2", work, work, "/home/u/.aicontained/claude-home", "", "", "", "", []string{"--version"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"--mount", "type=bind,src=/home/u/proj:v2,dst=" + work, "-v", "/home/u/.aicontained/claude-home:/root", "-w", work}
+	off := 3 + len(engine.Podman.RunFlags) // mounts follow run --rm -it and the engine's flags
 	for i, w := range want {
-		if got[3+i] != w {
-			t.Errorf("arg %d: got %q, want %q\nfull got: %q", 3+i, got[3+i], w, got)
+		if got[off+i] != w {
+			t.Errorf("arg %d: got %q, want %q\nfull got: %q", off+i, got[off+i], w, got)
 		}
 	}
 
 	// Windows keeps -v even with a colon (wslc handles drive letters).
-	got, err = assemble(tool, "windows", "/home/u/proj:v2", work, work, "/home/u/.aicontained/claude-home", "", "", "", "", nil)
+	got, err = assemble(tool, engine.WSLC, "/home/u/proj:v2", work, work, "/home/u/.aicontained/claude-home", "", "", "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +355,7 @@ func TestAssembleMountFallback(t *testing.T) {
 
 	// Colon + comma: not mountable on any non-Windows engine; must error
 	// clearly instead of failing inside podman.
-	_, err = assemble(tool, "linux", "/home/u/proj:v2,final", work, work, "/home/u/.aicontained/claude-home", "", "", "", "", nil)
+	_, err = assemble(tool, engine.Podman, "/home/u/proj:v2,final", work, work, "/home/u/.aicontained/claude-home", "", "", "", "", nil)
 	if err == nil {
 		t.Fatal("want an error for a path containing both ':' and ','")
 	}
@@ -370,7 +371,7 @@ func TestAssembleSSHAgent(t *testing.T) {
 	const work = "/workspace/HASH/proj"
 
 	// Linux: socket mount plus the container-side env value.
-	got, err := assemble(tool, "linux", "/home/u/proj", work, work, "/home/u/.aicontained/claude-home", "", agentSock, "", "", nil)
+	got, err := assemble(tool, engine.Podman, "/home/u/proj", work, work, "/home/u/.aicontained/claude-home", "", agentSock, "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +386,7 @@ func TestAssembleSSHAgent(t *testing.T) {
 	}
 
 	// macOS: same.
-	got, err = assemble(tool, "darwin", "/home/u/proj", work, work, "/home/u/.aicontained/claude-home", "", agentSock, "", "", nil)
+	got, err = assemble(tool, engine.AppleContainer, "/home/u/proj", work, work, "/home/u/.aicontained/claude-home", "", agentSock, "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +397,7 @@ func TestAssembleSSHAgent(t *testing.T) {
 	}
 
 	// Windows: never mounted, never set.
-	got, err = assemble(tool, "windows", "/home/u/proj", work, work, "/home/u/.aicontained/claude-home", "", agentSock, "", "", nil)
+	got, err = assemble(tool, engine.WSLC, "/home/u/proj", work, work, "/home/u/.aicontained/claude-home", "", agentSock, "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,9 +424,6 @@ func TestSSHAgentSock(t *testing.T) {
 	defer ln.Close()
 	t.Setenv("SSH_AUTH_SOCK", sock)
 	want := sock
-	if runtime.GOOS == "windows" { // passthrough is off on Windows even with a live socket
-		want = ""
-	}
 	if got := sshAgentSock(); got != want {
 		t.Errorf("live socket: got %q, want %q", got, want)
 	}

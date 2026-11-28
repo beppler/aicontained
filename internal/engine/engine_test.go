@@ -10,13 +10,13 @@ func missing(string) (string, error) { return "", errors.New("not found") }
 func found(string) (string, error)   { return "/usr/bin/" + "x", nil }
 
 func TestDetect(t *testing.T) {
-	if e, err := detect("darwin", found); err != nil || e.Name != "container" {
+	if e, err := detect("darwin", found); err != nil || e != AppleContainer {
 		t.Errorf("darwin: got %v, %v", e, err)
 	}
-	if e, err := detect("windows", found); err != nil || e.Name != "wslc" {
+	if e, err := detect("windows", found); err != nil || e != WSLC {
 		t.Errorf("windows: got %v, %v", e, err)
 	}
-	if e, err := detect("linux", found); err != nil || e.Name != "podman" {
+	if e, err := detect("linux", found); err != nil || e != Podman {
 		t.Errorf("linux+podman: got %v, %v", e, err)
 	}
 	_, err := detect("linux", missing)
