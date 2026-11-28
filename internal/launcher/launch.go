@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -83,7 +83,7 @@ func run(tool tools.Tool, entrypoint string, args []string) (int, error) {
 		}()
 		stateDir = run.Dir()
 	}
-	cmdArgs, err := assemble(tool, runtime.GOOS, mount, mountDst, cwd, home, stateDir, sshAgentSock(), name, entrypoint, args)
+	cmdArgs, err := assemble(tool, eng, mount, mountDst, cwd, home, stateDir, sshAgentSock(), name, entrypoint, args)
 	if err != nil {
 		return 1, err
 	}
@@ -157,11 +157,9 @@ func homeDir(base string, tool tools.Tool) (string, error) {
 }
 
 // sshAgentSock returns the host SSH agent socket to mount, or "" when the
-// passthrough is off (Windows, env var unset, or file missing).
+// passthrough is off (env var unset or file missing). The engine decides
+// whether it can mount it at all (Engine.SSHAgent).
 func sshAgentSock() string {
-	if runtime.GOOS == "windows" {
-		return ""
-	}
 	v := os.Getenv("SSH_AUTH_SOCK")
 	if v == "" {
 		return ""
@@ -173,19 +171,13 @@ func sshAgentSock() string {
 }
 
 // assemble builds the full engine argument list. Pure so the golden test can
-// pin the exact flags per platform. sshAgent is the host socket to mount at
+// pin the exact flags per engine. sshAgent is the host socket to mount at
 // /var/run/ssh-agent, "" for none.
-func assemble(tool tools.Tool, goos, hostDir, mountDst, workDir, homeDir, stateDir, sshAgent, containerName, entrypoint string, args []string) ([]string, error) {
-	if goos == "windows" { // no unix sockets; sshAgent stays empty in practice too
+func assemble(tool tools.Tool, eng *engine.Engine, hostDir, mountDst, workDir, homeDir, stateDir, sshAgent, containerName, entrypoint string, args []string) ([]string, error) {
+	if !eng.SSHAgent {
 		sshAgent = ""
 	}
-	out := []string{"run", "--rm", "-it"}
-
-	// Apple `container` runs each container in its own VM; quiet its
-	// progress output.
-	if goos == "darwin" {
-		out = append(out, "--progress", "none")
-	}
+	out := append([]string{"run", "--rm", "-it"}, eng.RunFlags...)
 
 	mounts := [][2]string{{hostDir, mountDst}, {homeDir, "/root"}}
 	if stateDir != "" {
@@ -196,7 +188,7 @@ func assemble(tool tools.Tool, goos, hostDir, mountDst, workDir, homeDir, stateD
 		mounts = append(mounts, [2]string{sshAgent, "/var/run/ssh-agent"})
 	}
 	for _, m := range mounts {
-		mount, err := mountFlag(goos, m[0], m[1])
+		mount, err := mountFlag(eng.ColonMount, m[0], m[1])
 		if err != nil {
 			return nil, err
 		}
@@ -206,21 +198,11 @@ func assemble(tool tools.Tool, goos, hostDir, mountDst, workDir, homeDir, stateD
 
 	// The engine forwards the host's own value for a bare -e KEY and skips
 	// unset ones, so secret values never appear in the command line.
-	out = append(out, envArgs(goos, tool)...)
+	out = append(out, envArgs(eng, tool)...)
 	if sshAgent != "" {
 		// Explicit value: a bare -e would forward the host socket path,
 		// which does not exist in the container.
 		out = append(out, "-e", "SSH_AUTH_SOCK=/var/run/ssh-agent")
-	}
-
-	// Linux hardening (Podman): keep just the capabilities needed for file
-	// handling and apt-get.
-	if goos == "linux" {
-		out = append(out,
-			"--security-opt", "no-new-privileges",
-			"--cap-drop=ALL",
-			"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
-		)
 	}
 
 	// One image holds every tool, so the entrypoint is always explicit.
@@ -241,13 +223,12 @@ func assemble(tool tools.Tool, goos, hostDir, mountDst, workDir, homeDir, stateD
 
 // mountFlag builds the argument pair mounting src into dst. `-v src:dst` is
 // the default everywhere, but a colon in the host path is parsed as the
-// mount-options separator, so on non-Windows hosts fall back to --mount
+// mount-options separator, so unless the engine copes (colonOK) fall back to --mount
 // (where the colon is not a delimiter). Podman has no comma escaping in
 // --mount either (containers/podman#11688), so both chars together is
-// unsolvable — fail with a clear message instead. Windows keeps `-v` even
-// for `C:\...` paths; wslc handles the drive-letter colon.
-func mountFlag(goos, src, dst string) ([]string, error) {
-	if goos == "windows" || !strings.ContainsRune(src, ':') {
+// unsolvable — fail with a clear message instead.
+func mountFlag(colonOK bool, src, dst string) ([]string, error) {
+	if colonOK || !strings.ContainsRune(src, ':') {
 		return []string{"-v", src + ":" + dst}, nil
 	}
 	if strings.ContainsRune(src, ',') {
@@ -256,27 +237,9 @@ func mountFlag(goos, src, dst string) ([]string, error) {
 	return []string{"--mount", "type=bind,src=" + src + ",dst=" + dst}, nil
 }
 
-func envArgs(goos string, tool tools.Tool) []string {
-	var keys []string
-	switch goos {
-	case "windows":
-		// wslc is a native Windows process; TERM/COLORTERM are usually unset
-		// in the shell, so pin the values the TUIs need. The GIT_CONFIG_*
-		// settings paper over CRLF-checked-out repos (see README).
-		keys = []string{
-			"TERM=xterm-256color", "COLORTERM=truecolor",
-			"GIT_CONFIG_COUNT=2",
-			"GIT_CONFIG_KEY_0=core.autocrlf", "GIT_CONFIG_VALUE_0=true",
-			"GIT_CONFIG_KEY_1=core.filemode", "GIT_CONFIG_VALUE_1=false",
-		}
-	default:
-		keys = []string{"TERM", "COLORTERM"}
-	}
-	out := make([]string, 0, 2*len(keys)+2*len(tool.EnvKeys))
-	for _, k := range keys {
-		out = append(out, "-e", k)
-	}
-	for _, k := range tool.EnvKeys {
+func envArgs(eng *engine.Engine, tool tools.Tool) []string {
+	out := make([]string, 0, 2*len(eng.Env)+2*len(tool.EnvKeys))
+	for _, k := range append(slices.Clone(eng.Env), tool.EnvKeys...) {
 		out = append(out, "-e", k)
 	}
 	return out

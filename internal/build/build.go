@@ -6,9 +6,7 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 
 	"github.com/beppler/aicontained/internal/engine"
 	"github.com/beppler/aicontained/internal/tools"
@@ -41,9 +39,8 @@ func Build(args []string) int {
 		return 1
 	}
 
-	if runtime.GOOS == "darwin" {
-		eng.Run("system", "start") // nudge a stopped daemon, like the legacy script
-		if err := ensureRosetta(); err != nil {
+	if eng.PrepareBuild != nil {
+		if err := eng.PrepareBuild(eng); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
@@ -66,10 +63,7 @@ func Build(args []string) int {
 	}
 
 	if pruneImages {
-		pruneArgs := []string{"image", "prune"}
-		if runtime.GOOS == "windows" { // wslc prompts without it
-			pruneArgs = append(pruneArgs, "-f")
-		}
+		pruneArgs := append([]string{"image", "prune"}, eng.PruneFlags...)
 		if code, err := eng.Run(pruneArgs...); err != nil || code != 0 {
 			return exitCode(code, err)
 		}
@@ -84,19 +78,6 @@ func exitCode(code int, err error) int {
 		return 1
 	}
 	return code
-}
-
-// ensureRosetta ports the legacy check: `container build` runs its BuildKit
-// builder under Rosetta regardless of target architecture, and fails with
-// "Rosetta is not installed" if it's missing.
-func ensureRosetta() error {
-	if err := exec.Command("pkgutil", "--pkg-info", "com.apple.pkg.RosettaUpdateAuto").Run(); err == nil {
-		return nil
-	}
-	fmt.Fprintln(os.Stderr, "Installing Rosetta 2 (required by container's build tool)...")
-	cmd := exec.Command("softwareupdate", "--install-rosetta", "--agree-to-license")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
 }
 
 // writeDockerfile writes the embedded Dockerfile to a temp dir, the build context.
