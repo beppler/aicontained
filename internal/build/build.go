@@ -52,7 +52,7 @@ func Build(args []string) int {
 	}
 	defer os.RemoveAll(root)
 
-	buildArgs := []string{"build"}
+	buildArgs := append([]string{"build"}, eng.BuildFlags...)
 	if noCache {
 		buildArgs = append(buildArgs, "--no-cache")
 	}

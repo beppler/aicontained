@@ -15,6 +15,7 @@ type Engine struct {
 	Name       string   // command name
 	RunFlags   []string // extra flags right after `run --rm -it`
 	Env        []string // terminal/git -e entries passed before the tool's keys
+	BuildFlags []string // extra flags for `build`
 	PruneFlags []string // extra flags for `image prune`
 	ColonMount bool     // -v accepts a ':' in the host path
 	SSHAgent   bool     // can bind-mount the host SSH agent unix socket
@@ -33,7 +34,7 @@ var (
 		PrepareBuild: prepareApple,
 	}
 	// Podman (Linux) gets hardening: keep just the capabilities needed for
-	// file handling and apt-get.
+	// file handling and apt-get. Prune needs -f to skip its prompt.
 	Podman = &Engine{
 		Name: "podman",
 		RunFlags: []string{
@@ -41,8 +42,9 @@ var (
 			"--cap-drop=ALL",
 			"--cap-add=CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID",
 		},
-		Env:      []string{"TERM", "COLORTERM"},
-		SSHAgent: true,
+		Env:        []string{"TERM", "COLORTERM"},
+		PruneFlags: []string{"-f"},
+		SSHAgent:   true,
 	}
 	// WSLC is a native Windows process: no unix sockets, -v handles the
 	// drive-letter colon, and prune prompts without -f. TERM/COLORTERM are
