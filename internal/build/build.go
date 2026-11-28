@@ -1,23 +1,25 @@
 // Package build implements the `aicontained build` subcommand: build the
-// container images from the embedded definitions.
+// container image from the embedded Dockerfile.
 package build
 
 import (
+	_ "embed"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 
 	"github.com/beppler/aicontained/internal/engine"
-	"github.com/beppler/aicontained/internal/images"
 	"github.com/beppler/aicontained/internal/tools"
 )
 
+//go:embed Dockerfile
+var dockerfile []byte
+
 func Build(args []string) int {
+	const usage = "usage: aicontained build [--prune-images] [--no-cache]"
 	pruneImages, noCache := false, false
-	var names []string
 	for _, a := range args {
 		switch a {
 		case "--prune-images":
@@ -25,16 +27,12 @@ func Build(args []string) int {
 		case "--no-cache":
 			noCache = true
 		case "-h", "--help":
-			fmt.Println("usage: aicontained build [tool...] [--prune-images] [--no-cache]")
+			fmt.Println(usage)
 			return 0
 		default:
-			names = append(names, a)
+			fmt.Fprintf(os.Stderr, "aicontained: unknown build argument %q\n%s\n", a, usage)
+			return 1
 		}
-	}
-	list, err := tools.Resolve(names)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
 	}
 
 	eng, err := engine.Detect()
@@ -50,24 +48,21 @@ func Build(args []string) int {
 			return 1
 		}
 	}
-	root, err := writeContainers()
+	root, err := writeDockerfile()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "aicontained: extracting image definitions:", err)
+		fmt.Fprintln(os.Stderr, "aicontained: extracting Dockerfile:", err)
 		return 1
 	}
 	defer os.RemoveAll(root)
 
-	for _, image := range buildList(list) {
-		dir := filepath.Join(root, "containers", image.dir)
-		buildArgs := []string{"build"}
-		if noCache {
-			buildArgs = append(buildArgs, "--no-cache")
-		}
-		buildArgs = append(buildArgs, "-t", image.tag, dir)
-		if code, err := eng.Run(buildArgs...); err != nil || code != 0 {
-			fmt.Fprintf(os.Stderr, "aicontained: building %s failed\n", image.tag)
-			return exitCode(code, err)
-		}
+	buildArgs := []string{"build"}
+	if noCache {
+		buildArgs = append(buildArgs, "--no-cache")
+	}
+	buildArgs = append(buildArgs, "-t", tools.Image, root)
+	if code, err := eng.Run(buildArgs...); err != nil || code != 0 {
+		fmt.Fprintf(os.Stderr, "aicontained: building %s failed\n", tools.Image)
+		return exitCode(code, err)
 	}
 
 	if pruneImages {
@@ -80,18 +75,8 @@ func Build(args []string) int {
 		}
 	}
 
-	fmt.Printf("Built images (%s) for: %s\n", eng.Name, tools.Names(list))
+	fmt.Printf("Built image %s (%s) for: %s\n", tools.Image, eng.Name, tools.Names(tools.All()))
 	return 0
-}
-
-type imageSpec struct{ tag, dir string }
-
-func buildList(list []tools.Tool) []imageSpec {
-	out := []imageSpec{{"aicontained-base", "base"}}
-	for _, t := range list {
-		out = append(out, imageSpec{t.Image(), t.Name})
-	}
-	return out
 }
 
 func exitCode(code int, err error) int {
@@ -114,27 +99,13 @@ func ensureRosetta() error {
 	return cmd.Run()
 }
 
-// writeContainers extracts the embedded image definitions to a temp dir.
-func writeContainers() (string, error) {
-	root, err := os.MkdirTemp("", "aicontained-containers-")
+// writeDockerfile writes the embedded Dockerfile to a temp dir, the build context.
+func writeDockerfile() (string, error) {
+	root, err := os.MkdirTemp("", "aicontained-build-")
 	if err != nil {
 		return "", err
 	}
-	err = fs.WalkDir(images.Containers, "containers", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		target := filepath.Join(root, p)
-		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		data, err := images.Containers.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0o644)
-	})
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(root, "Dockerfile"), dockerfile, 0o644); err != nil {
 		os.RemoveAll(root)
 		return "", err
 	}

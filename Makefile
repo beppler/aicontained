@@ -9,7 +9,7 @@
 #   make dist/aicontained-linux-amd64  # build a single platform (checksums.txt is not updated)
 #   make clean                         # remove dist/
 #   make install                       # install binary + tool links on this machine
-#   make images                        # rebuild all images from scratch, prune dangling ones
+#   make image                         # rebuild image from scratch, prune dangling ones
 
 BIN       := aicontained
 PKG       := ./cmd/aicontained
@@ -50,5 +50,5 @@ endif
 install:
 	go run ./cmd/aicontained install
 
-images:
+image:
 	go run ./cmd/aicontained build --no-cache --prune-images

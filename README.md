@@ -1,6 +1,6 @@
 # Containerized AI coding harnesses
 
-Run **Claude Code**, **Codex**, **GitHub Copilot**, **Antigravity**, **OpenCode**, and **Pi** in isolated containers - same commands, every OS, no Node.js or Python sprawl on your host. Each tool ships as its own image with its own runtime and its own persistent home directory, and it only ever sees the project directory you launch it from.
+Run **Claude Code**, **Codex**, **GitHub Copilot**, **Antigravity**, **OpenCode**, and **Pi** in isolated containers - same commands, every OS, no Node.js or Python sprawl on your host. All tools share one image (`aicontained`) with a common runtime, each with its own persistent home directory, and it only ever sees the project directory you launch it from.
 
 | Tool | Command | Entrypoint notes |
 | ---- | ------- | --------------- |
@@ -51,15 +51,14 @@ No Go on the target machine:
 
 Run `make` from a checkout anywhere (GNU make; on Windows install it with e.g. `winget install GnuWin32.Make` - writes one binary per platform to `dist/`), copy the matching `dist/aicontained-<os>-<arch>` over, and use it as `aicontained`.
 
-### 2. Create the tool links and build the images
+### 2. Create the tool links and build the image
 
 Same on every OS:
 
 ```bash
 aicontained install           # copy binary + create all six tool links
 aicontained install claude agy  # only some tools
-aicontained build             # build all images (no install)
-aicontained build claude agy  # only some images
+aicontained build             # build the image with every tool (no install)
 aicontained build --no-cache  # rebuild from scratch: picks up new tools + OS security patches the build cache can't see
 aicontained build --prune-images  # also prune dangling build images
 ```
@@ -109,7 +108,7 @@ cd ~/my-project
 claude    # or codex / copilot / agy / opencode / pi
 ```
 
-**Shell into a tool's container:** `aicontained shell <tool>` starts the same container (mounts, home, env, hardening) with `bash` as the entrypoint instead of the tool - handy for debugging, inspecting the persisted home, or running the tool with custom flags. Extra arguments go to bash. Inside the shell, a tool started by hand runs without the image's default flags (e.g. codex's `sandbox_mode`, copilot's `--no-auto-update` - see each Dockerfile's `ENTRYPOINT`):
+**Shell into a tool's container:** `aicontained shell <tool>` starts the same container (mounts, home, env, hardening) with `bash` as the entrypoint instead of the tool - handy for debugging, inspecting the persisted home, or running the tool with custom flags. Extra arguments go to bash. Inside the shell, a tool started by hand runs without the image's default flags (e.g. codex's `sandbox_mode`, copilot's `--no-auto-update` - see `Flags` in `internal/tools/registry.go`):
 
 ```bash
 aicontained shell claude            # interactive bash in the claude container
@@ -216,6 +215,16 @@ Two caveats:
 
 Still seeing phantom diffs? Check with `git diff --ignore-cr-at-eol --stat`; if needed, set the same two values in the repo's `.git/config` and add to the project's `CLAUDE.md`/`AGENTS.md`: "This working tree uses Windows line endings. Never convert or 'fix' line endings." Don't run `dos2unix` - it only moves the phantom changes to the Windows side and breaks `.bat`/`.cmd` files.
 
+## Upgrading from per-tool images
+
+Tools now run from the single `aicontained` image, so run `aicontained build` first (required). Older versions built `aicontained-base` plus one `aicontained-<tool>` image per tool; remove them to free the space (`image prune` skips tagged images):
+
+```bash
+podman images --format '{{.Repository}}' | grep '^localhost/aicontained-' | xargs -r podman rmi
+```
+
+For `container` or `wslc`, use that engine's own `rmi`/`image delete`.
+
 ## Upgrading from cli-tools
 
 The project was renamed to `aicontained`. Do these steps **before** running any tool, so your logins carry over:
@@ -225,7 +234,7 @@ mv ~/.cli-tools ~/.aicontained     # Windows: rename %USERPROFILE%\.cli-tools to
 aicontained install                # re-point the tool links at the new binary
 aicontained build                  # images are renamed too, so rebuild them (required)
 rm ~/.local/bin/cli-tools          # Windows: delete cli-tools.exe from %LOCALAPPDATA%\Programs\bin
-podman images --format '{{.Repository}}' | grep '^cli-tools-' | xargs -r podman rmi   # old images
+podman images --format '{{.Repository}}' | grep '^localhost/cli-tools-' | xargs -r podman rmi   # old images
 ```
 
 For `container` or `wslc`, remove the old `cli-tools-*` images with that engine's own `rmi`/`image delete`.
