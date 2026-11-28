@@ -63,7 +63,9 @@ aicontained build --no-cache  # rebuild from scratch: picks up new tools + OS se
 aicontained build --prune-images  # also prune dangling build images
 ```
 
-On a fresh machine run `install` once, then `build`. `install` puts the binary in `~/.local/bin/` (Windows: `%LOCALAPPDATA%\Programs\bin`) and makes one link per tool - add that directory to your `PATH`.
+On a fresh machine run `install` once, then `build`. `install` puts the binary in `~/.local/bin/` (Windows: `%USERPROFILE%\.local\bin`) and makes one link per tool - add that directory to your `PATH`.
+
+Upgrading on Windows from a release that installed to `%LOCALAPPDATA%\Programs\bin`: after `install`, delete `aicontained.exe` and the tool `.exe` links from that old directory and replace it on your `PATH` with `%USERPROFILE%\.local\bin`. Otherwise the old binary keeps running.
 
 ### Platform notes
 
@@ -233,7 +235,7 @@ The project was renamed to `aicontained`. Do these steps **before** running any 
 mv ~/.cli-tools ~/.aicontained     # Windows: rename %USERPROFILE%\.cli-tools to .aicontained
 aicontained install                # re-point the tool links at the new binary
 aicontained build                  # images are renamed too, so rebuild them (required)
-rm ~/.local/bin/cli-tools          # Windows: delete cli-tools.exe from %LOCALAPPDATA%\Programs\bin
+rm ~/.local/bin/cli-tools          # Windows: delete cli-tools.exe from %LOCALAPPDATA%\Programs\bin (older installs) or %USERPROFILE%\.local\bin
 podman images --format '{{.Repository}}' | grep '^localhost/cli-tools-' | xargs -r podman rmi   # old images
 ```
 

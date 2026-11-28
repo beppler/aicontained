@@ -11,17 +11,13 @@ import (
 )
 
 // install must copy the binary and create per-tool links that argv[0]
-// dispatch relies on. Runs the platform binDir path (Linux: $HOME/.local/bin,
-// Windows: %LOCALAPPDATA%\Programs\bin).
+// dispatch relies on. Installs to ~/.local/bin on every OS.
 func TestInstall(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 
 	want := filepath.Join(home, ".local", "bin")
-	if runtime.GOOS == "windows" {
-		want = filepath.Join(home, "AppData", "Local", "Programs", "bin")
-	}
 
 	dest, err := install(tools.All())
 	if err != nil {
@@ -49,27 +45,13 @@ func TestInstall(t *testing.T) {
 	}
 }
 
-// On Windows an unset LOCALAPPDATA must fail the install instead of
-// silently writing into the current directory.
-func TestBinDirMissingLocalAppData(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("windows-only")
-	}
-	t.Setenv("LOCALAPPDATA", "")
-	if _, err := binDir(); err == nil {
-		t.Error("binDir with empty LOCALAPPDATA: want an error")
-	}
-}
-
-// Unix mirrors Windows: no home directory must fail the install instead of
-// silently writing into the current directory.
+// No home directory must fail the install instead of silently writing into
+// the current directory.
 func TestBinDirMissingHome(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix-only")
-	}
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
 	if _, err := binDir(); err == nil {
-		t.Error("binDir with empty HOME: want an error")
+		t.Error("binDir with no home directory: want an error")
 	}
 }
 
@@ -161,7 +143,7 @@ func TestSweepStale(t *testing.T) {
 func TestInstallMigratesHardlinks(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 
 	dest, err := install(tools.All())
 	if err != nil {
