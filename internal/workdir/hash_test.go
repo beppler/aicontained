@@ -57,11 +57,13 @@ func TestGitRoots(t *testing.T) {
 
 func TestCommonAncestor(t *testing.T) {
 	// Sibling worktree: the common parent.
-	if got, _ := commonAncestor("/a/main", "/a/wt"); got != "/a" {
+	// FromSlash keeps the readable unix literals valid on Windows too,
+	// where filepath.Dir normalizes to backslashes.
+	if got, _ := commonAncestor(filepath.FromSlash("/a/main"), filepath.FromSlash("/a/wt")); got != filepath.FromSlash("/a") {
 		t.Errorf("commonAncestor(sibling) = %q, want /a", got)
 	}
 	// Worktree nested inside the main checkout: the main checkout itself.
-	if got, _ := commonAncestor("/a/main", "/a/main/.worktrees/nested"); got != "/a/main" {
+	if got, _ := commonAncestor(filepath.FromSlash("/a/main"), filepath.FromSlash("/a/main/.worktrees/nested")); got != filepath.FromSlash("/a/main") {
 		t.Errorf("commonAncestor(nested) = %q, want /a/main", got)
 	}
 	if runtime.GOOS != "windows" {
@@ -74,14 +76,15 @@ func TestCommonAncestor(t *testing.T) {
 }
 
 func TestAtRoot(t *testing.T) {
-	if !atRoot("/") {
-		t.Error(`atRoot("/") = false, want true`)
+	root := "/"
+	if runtime.GOOS == "windows" {
+		root = `C:\`
 	}
-	if atRoot("/a") {
-		t.Error(`atRoot("/a") = true, want false`)
+	if !atRoot(root) {
+		t.Errorf("atRoot(%q) = false, want true", root)
 	}
-	if runtime.GOOS == "windows" && !atRoot(`C:\`) {
-		t.Error(`atRoot("C:\\") = false, want true`)
+	if atRoot(filepath.Join(root, "a")) {
+		t.Errorf("atRoot(%q) = true, want false", filepath.Join(root, "a"))
 	}
 }
 
