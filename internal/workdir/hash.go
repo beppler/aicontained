@@ -55,6 +55,28 @@ func GitRoots(dir string) (root, gitDir, commonDir string) {
 	return abs(lines[0]), abs(lines[1]), abs(lines[2])
 }
 
+// commonAncestor returns the shallowest directory containing both a and b.
+func commonAncestor(a, b string) (string, error) {
+	rel, err := filepath.Rel(a, b)
+	if err != nil {
+		return "", err
+	}
+	steps := 0
+	for head, tail, _ := strings.Cut(rel, string(filepath.Separator)); head == ".."; head, tail, _ = strings.Cut(tail, string(filepath.Separator)) {
+		steps++
+	}
+	for i := 0; i < steps; i++ {
+		a = filepath.Dir(a)
+	}
+	return a, nil
+}
+
+// atRoot reports whether p is a filesystem root ("/", or "C:\" on Windows):
+// filepath.Dir is its own fixed point there.
+func atRoot(p string) bool {
+	return filepath.Dir(p) == p
+}
+
 // WorktreeRoot returns the host directory to mount when launching from dir:
 // the repo root for a plain checkout, otherwise the common parent of the
 // worktree and the main checkout, so the worktree's relative .git pointer and
@@ -92,17 +114,14 @@ func WorktreeRoot(dir string) (string, error) {
 	// as the mount keeps the relative structure between the worktree and the
 	// common dir intact: mount the shallowest directory containing both.
 	mainRoot := filepath.Dir(commonDir)
-	rel, err := filepath.Rel(mainRoot, root)
+	ancestor, err := commonAncestor(mainRoot, root)
 	if err != nil {
 		return "", fmt.Errorf("resolving worktree %s against main checkout %s: %w", root, mainRoot, err)
 	}
-	steps := 0
-	for head, tail, _ := strings.Cut(rel, string(filepath.Separator)); head == ".."; head, tail, _ = strings.Cut(tail, string(filepath.Separator)) {
-		steps++
-	}
-	ancestor := mainRoot
-	for i := 0; i < steps; i++ {
-		ancestor = filepath.Dir(ancestor)
+	if atRoot(ancestor) {
+		// e.g. worktree in /tmp, repo in ~/deep/nested/repo: mounting /
+		// would expose the whole disk to the container.
+		return "", fmt.Errorf("linked worktree %s and its main checkout share only the filesystem root %s; keep the worktree next to the main checkout", root, ancestor)
 	}
 	return ancestor, nil
 }

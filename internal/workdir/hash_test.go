@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -51,6 +52,36 @@ func TestGitRoots(t *testing.T) {
 	}
 	if root, _, _ := GitRoots(filepath.Dir(repo)); root != "" {
 		t.Errorf("GitRoots(outside repo) root = %q, want \"\"", root)
+	}
+}
+
+func TestCommonAncestor(t *testing.T) {
+	// Sibling worktree: the common parent.
+	if got, _ := commonAncestor("/a/main", "/a/wt"); got != "/a" {
+		t.Errorf("commonAncestor(sibling) = %q, want /a", got)
+	}
+	// Worktree nested inside the main checkout: the main checkout itself.
+	if got, _ := commonAncestor("/a/main", "/a/main/.worktrees/nested"); got != "/a/main" {
+		t.Errorf("commonAncestor(nested) = %q, want /a/main", got)
+	}
+	if runtime.GOOS != "windows" {
+		// Far apart: only the filesystem root contains both — the launcher
+		// must refuse to mount it.
+		if got, _ := commonAncestor("/root/far/deep/nested/repo", "/tmp/wt"); got != "/" {
+			t.Errorf("commonAncestor(far apart) = %q, want /", got)
+		}
+	}
+}
+
+func TestAtRoot(t *testing.T) {
+	if !atRoot("/") {
+		t.Error(`atRoot("/") = false, want true`)
+	}
+	if atRoot("/a") {
+		t.Error(`atRoot("/a") = true, want false`)
+	}
+	if runtime.GOOS == "windows" && !atRoot(`C:\`) {
+		t.Error(`atRoot("C:\\") = false, want true`)
 	}
 }
 
