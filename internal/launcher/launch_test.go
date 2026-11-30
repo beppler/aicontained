@@ -338,7 +338,7 @@ func TestPathsWorktree(t *testing.T) {
 	if out, err := exec.Command("git", "-C", main, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v: %s", err, out)
 	}
-	if out, err := exec.Command("git", "-C", main, "commit", "-q", "--allow-empty", "-m", "x").CombinedOutput(); err != nil {
+	if out, err := exec.Command("git", "-C", main, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x").CombinedOutput(); err != nil {
 		t.Fatalf("git commit: %v: %s", err, out)
 	}
 	relWt := filepath.Join(base, "wt-rel")
