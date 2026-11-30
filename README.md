@@ -117,6 +117,8 @@ aicontained shell claude            # interactive bash in the claude container
 aicontained shell codex -c 'ls ~'   # run a one-off command
 ```
 
+**Linked worktrees:** launching from a linked worktree needs git 2.45+ on the host and the worktree created with relative paths (`git -c worktree.useRelativePaths=true worktree add <path>`, or set the config). The launcher mounts the common parent of the worktree and the main checkout — sibling directories are visible in the container — and git works through the relative `.git` pointer. A worktree with absolute paths (git < 2.45, or created without the config) is refused with instructions to recreate it. Never run `git worktree prune` inside a container of a repo that has linked worktrees: registrations whose back-pointers point outside the mount would be deleted. Prune on the host instead.
+
 **How mounting works:** the current directory is bind-mounted at `/workspace/<hash-of-host-path>/<folder-name>`. Inside a git repository, the repository root is mounted instead and the tool opens in your subdirectory, so state is shared across the whole repo. The hash is deliberate - these tools key per-project state (sessions, memory, folder trust) by path, so every project must map to a unique in-container path. Side effect: renaming or moving a project on the host gives it a fresh hash and a fresh session history. The same happens once when you start launching from a different directory within the same repo.
 
 **Auth persistence:** each tool keeps its credentials in a dedicated host folder per tool under `~/.aicontained/` (macOS/Linux) or `%USERPROFILE%\.aicontained\` (Windows), bind-mounted as `/root` in the container - log in once, stay logged in.

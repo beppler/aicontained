@@ -204,7 +204,9 @@ func TestAssemble(t *testing.T) {
 			if !ok {
 				t.Fatalf("unknown tool %q", c.tool)
 			}
-			got, err := assemble(tool, c.eng, host, work, work, home+"/"+c.homeSub, c.stateDir, c.sshAgent, c.ctrName, c.entry, []string{"--version"})
+			got, err := assemble(plan{tool: tool, eng: c.eng, host: host, dst: work, cwd: work,
+				home: home + "/" + c.homeSub, state: c.stateDir, agent: c.sshAgent,
+				name: c.ctrName, entry: c.entry, args: []string{"--version"}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -321,6 +323,56 @@ func TestPaths(t *testing.T) {
 	}
 }
 
+// A linked worktree mounts the common parent of the worktree and the main
+// checkout, so git's relative .git pointer resolves in the container; a
+// worktree with an absolute pointer is refused.
+func TestPathsWorktree(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Join(base, "main")
+	if err := os.MkdirAll(main, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", main, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", main, "commit", "-q", "--allow-empty", "-m", "x").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v: %s", err, out)
+	}
+	relWt := filepath.Join(base, "wt-rel")
+	if out, err := exec.Command("git", "-C", main, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", relWt).CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add (relative): %v: %s", err, out)
+	}
+	sub := filepath.Join(relWt, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mount, mountDst, cwd, err := paths(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mount != base || mountDst != workdir.ContainerPath(base) {
+		t.Errorf("paths(wt/sub) mount = %q, %q, want %q, %q", mount, mountDst, base, workdir.ContainerPath(base))
+	}
+	wantCwd := filepath.ToSlash(filepath.Join(workdir.ContainerPath(base), "wt-rel", "sub"))
+	if cwd != wantCwd {
+		t.Errorf("paths(wt/sub) cwd = %q, want %q", cwd, wantCwd)
+	}
+
+	// A worktree created the default way has an absolute pointer (git < 2.45
+	// or without worktree.useRelativePaths): refuse with recreate instructions.
+	absWt := filepath.Join(base, "wt-abs")
+	if out, err := exec.Command("git", "-C", main, "worktree", "add", "-q", absWt).CombinedOutput(); err != nil {
+		t.Fatalf("git worktree add (absolute): %v: %s", err, out)
+	}
+	_, _, _, err = paths(absWt)
+	if err == nil || !strings.Contains(err.Error(), "useRelativePaths") {
+		t.Errorf("paths(abs worktree) err = %v, want useRelativePaths hint", err)
+	}
+}
+
 // A colon in the host path breaks `-v` (parsed as the mount-options
 // separator); the fallback to --mount, the Windows exemption, and the
 // unsolvable colon+comma combination are pinned here (issue #52).
@@ -332,7 +384,7 @@ func TestAssembleMountFallback(t *testing.T) {
 	const work = "/workspace/HASH/proj"
 
 	// Linux: --mount replaces -v.
-	got, err := assemble(tool, engine.Podman, "/home/u/proj:v2", work, work, "/home/u/.aicontained/claude-home", "", "", "", "", []string{"--version"})
+	got, err := assemble(plan{tool: tool, eng: engine.Podman, host: "/home/u/proj:v2", dst: work, cwd: work, home: "/home/u/.aicontained/claude-home", args: []string{"--version"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +397,7 @@ func TestAssembleMountFallback(t *testing.T) {
 	}
 
 	// Windows keeps -v even with a colon (wslc handles drive letters).
-	got, err = assemble(tool, engine.WSLC, "/home/u/proj:v2", work, work, "/home/u/.aicontained/claude-home", "", "", "", "", nil)
+	got, err = assemble(plan{tool: tool, eng: engine.WSLC, host: "/home/u/proj:v2", dst: work, cwd: work, home: "/home/u/.aicontained/claude-home"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +407,7 @@ func TestAssembleMountFallback(t *testing.T) {
 
 	// Colon + comma: not mountable on any non-Windows engine; must error
 	// clearly instead of failing inside podman.
-	_, err = assemble(tool, engine.Podman, "/home/u/proj:v2,final", work, work, "/home/u/.aicontained/claude-home", "", "", "", "", nil)
+	_, err = assemble(plan{tool: tool, eng: engine.Podman, host: "/home/u/proj:v2,final", dst: work, cwd: work, home: "/home/u/.aicontained/claude-home"})
 	if err == nil {
 		t.Fatal("want an error for a path containing both ':' and ','")
 	}
@@ -371,7 +423,7 @@ func TestAssembleSSHAgent(t *testing.T) {
 	const work = "/workspace/HASH/proj"
 
 	// Linux: socket mount plus the container-side env value.
-	got, err := assemble(tool, engine.Podman, "/home/u/proj", work, work, "/home/u/.aicontained/claude-home", "", agentSock, "", "", nil)
+	got, err := assemble(plan{tool: tool, eng: engine.Podman, host: "/home/u/proj", dst: work, cwd: work, home: "/home/u/.aicontained/claude-home", agent: agentSock})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +438,7 @@ func TestAssembleSSHAgent(t *testing.T) {
 	}
 
 	// macOS: same.
-	got, err = assemble(tool, engine.AppleContainer, "/home/u/proj", work, work, "/home/u/.aicontained/claude-home", "", agentSock, "", "", nil)
+	got, err = assemble(plan{tool: tool, eng: engine.AppleContainer, host: "/home/u/proj", dst: work, cwd: work, home: "/home/u/.aicontained/claude-home", agent: agentSock})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +449,7 @@ func TestAssembleSSHAgent(t *testing.T) {
 	}
 
 	// Windows: never mounted, never set.
-	got, err = assemble(tool, engine.WSLC, "/home/u/proj", work, work, "/home/u/.aicontained/claude-home", "", agentSock, "", "", nil)
+	got, err = assemble(plan{tool: tool, eng: engine.WSLC, host: "/home/u/proj", dst: work, cwd: work, home: "/home/u/.aicontained/claude-home", agent: agentSock})
 	if err != nil {
 		t.Fatal(err)
 	}
