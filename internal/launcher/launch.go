@@ -83,7 +83,11 @@ func run(tool tools.Tool, entrypoint string, args []string) (int, error) {
 		}()
 		stateDir = run.Dir()
 	}
-	cmdArgs, err := assemble(tool, eng, mount, mountDst, cwd, home, stateDir, sshAgentSock(), name, entrypoint, args)
+	cmdArgs, err := assemble(plan{
+		tool: tool, eng: eng, host: mount, dst: mountDst, cwd: cwd,
+		home: home, state: stateDir, agent: sshAgentSock(),
+		name: name, entry: entrypoint, args: args,
+	})
 	if err != nil {
 		return 1, err
 	}
@@ -92,11 +96,17 @@ func run(tool tools.Tool, entrypoint string, args []string) (int, error) {
 
 // paths maps the host cwd to its mount point and the in-container work dir.
 // Inside a git repo the repo root is mounted (per-project state is shared
-// across the repo) and the tool opens in the caller's subdirectory.
-// A cwd that does not sit under the repo root (a symlinked path into the
-// repo) is refused: its true position inside the container layout is unknown.
+// across the repo); from a linked worktree the common parent of the worktree
+// and the main checkout is mounted instead, so git's relative pointers work
+// (WorktreeRoot refuses worktrees with absolute pointers). The tool opens in
+// the caller's subdirectory. A cwd that does not sit under the mount root
+// (a symlinked path into the repo) is refused: its true position inside the
+// container layout is unknown.
 func paths(host string) (mountHost, mountDst, cwd string, err error) {
-	root := workdir.GitRoot(host)
+	root, err := workdir.WorktreeRoot(host)
+	if err != nil {
+		return "", "", "", err
+	}
 	if root == "" {
 		return host, workdir.ContainerPath(host), workdir.ContainerPath(host), nil
 	}
@@ -170,36 +180,51 @@ func sshAgentSock() string {
 	return v
 }
 
-// assemble builds the full engine argument list. Pure so the golden test can
-// pin the exact flags per engine. sshAgent is the host socket to mount at
-// /var/run/ssh-agent, "" for none.
-func assemble(tool tools.Tool, eng *engine.Engine, hostDir, mountDst, workDir, homeDir, stateDir, sshAgent, containerName, entrypoint string, args []string) ([]string, error) {
-	if !eng.SSHAgent {
-		sshAgent = ""
-	}
-	out := append([]string{"run", "--rm", "-it"}, eng.RunFlags...)
+// plan is everything assemble needs to build one container launch.
+type plan struct {
+	tool  tools.Tool
+	eng   *engine.Engine
+	host  string // host dir to mount
+	dst   string // container path of host
+	cwd   string // in-container work dir
+	home  string // tool home on the host
+	state string // opencode per-run state dir, "" if none
+	agent string // ssh agent socket, "" if off
+	name  string
+	entry string // entrypoint override, "" runs the tool
+	args  []string
+}
 
-	mounts := [][2]string{{hostDir, mountDst}, {homeDir, "/root"}}
-	if stateDir != "" {
-		// opencode's per-run state dir; the launcher saves it back on exit.
-		mounts = append(mounts, [2]string{stateDir, "/root/.local/state/opencode"})
+// assemble builds the full engine argument list from p. Pure so the golden
+// test can pin the exact flags per engine.
+func assemble(p plan) ([]string, error) {
+	agent := p.agent
+	if !p.eng.SSHAgent {
+		agent = ""
 	}
-	if sshAgent != "" {
-		mounts = append(mounts, [2]string{sshAgent, "/var/run/ssh-agent"})
+	out := append([]string{"run", "--rm", "-it"}, p.eng.RunFlags...)
+
+	mounts := [][2]string{{p.host, p.dst}, {p.home, "/root"}}
+	if p.state != "" {
+		// opencode's per-run state dir; the launcher saves it back on exit.
+		mounts = append(mounts, [2]string{p.state, "/root/.local/state/opencode"})
+	}
+	if agent != "" {
+		mounts = append(mounts, [2]string{agent, "/var/run/ssh-agent"})
 	}
 	for _, m := range mounts {
-		mount, err := mountFlag(eng.ColonMount, m[0], m[1])
+		mount, err := mountFlag(p.eng.ColonMount, m[0], m[1])
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, mount...)
 	}
-	out = append(out, "-w", workDir)
+	out = append(out, "-w", p.cwd)
 
 	// The engine forwards the host's own value for a bare -e KEY and skips
 	// unset ones, so secret values never appear in the command line.
-	out = append(out, envArgs(eng, tool)...)
-	if sshAgent != "" {
+	out = append(out, envArgs(p.eng, p.tool)...)
+	if agent != "" {
 		// Explicit value: a bare -e would forward the host socket path,
 		// which does not exist in the container.
 		out = append(out, "-e", "SSH_AUTH_SOCK=/var/run/ssh-agent")
@@ -207,18 +232,19 @@ func assemble(tool tools.Tool, eng *engine.Engine, hostDir, mountDst, workDir, h
 
 	// One image holds every tool, so the entrypoint is always explicit.
 	var defaults []string
-	if entrypoint == "" {
-		entrypoint, defaults = tool.Name, tool.Flags
+	entry := p.entry
+	if entry == "" {
+		entry, defaults = p.tool.Name, p.tool.Flags
 	}
-	out = append(out, "--entrypoint", entrypoint)
+	out = append(out, "--entrypoint", entry)
 
-	if containerName != "" {
-		out = append(out, "--name", containerName)
+	if p.name != "" {
+		out = append(out, "--name", p.name)
 	}
 
 	out = append(out, tools.Image)
 	out = append(out, defaults...)
-	return append(out, args...), nil
+	return append(out, p.args...), nil
 }
 
 // mountFlag builds the argument pair mounting src into dst. `-v src:dst` is
