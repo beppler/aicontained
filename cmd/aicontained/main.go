@@ -35,14 +35,19 @@ func main() {
 			os.Exit(1)
 		}
 		launch(lookup(args[1]), args[2:], launcher.Shell)
-	case "-h", "--help", "help":
+	case "help", "-h", "--help":
 		usage()
-	case "--list", "list":
+	case "list", "--list":
 		for _, t := range tools.All() {
 			fmt.Println(t.Name)
 		}
 	default:
-		launch(lookup(args[0]), args[1:], launcher.Run)
+		if tool, ok := toolFor(args[0]); ok {
+			launch(tool, args[1:], launcher.Run)
+		} else {
+			usage()
+			os.Exit(1)
+		}
 	}
 }
 

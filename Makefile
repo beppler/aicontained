@@ -48,7 +48,11 @@ else
 endif
 
 install:
-	go run ./cmd/aicontained install
+ifeq ($(OS),Windows_NT)
+	go build -o $(USERPROFILE)/.local/bin/aicontained.exe ./cmd/aicontained
+else
+	go build -o $(HOME)/.local/bin/aicontained ./cmd/aicontained
+endif
 
 image:
 	go run ./cmd/aicontained build --no-cache --prune-images
